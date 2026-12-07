@@ -17,6 +17,7 @@
 // #include "raw_ring_buffer.h"
 #include "generic_ring_buffer.h"
 #include "state.h"
+#include "status.h"
 
 static const char *TAG = "pressure_sensor";
 
@@ -306,7 +307,14 @@ esp_err_t sensor_start(void) {
     ESP_RETURN_ON_FALSE(generic_ring_init(&s_ring, s_ring_storage, sizeof(raw_sample_t), RAW_RING_LEN) == 0,
         ESP_ERR_NO_MEM, TAG, "raw sensor ring init");
 
-    ESP_RETURN_ON_ERROR(sensor_hw_init(), TAG, "sensor init failed");
+
+    ESP_RETURN_ON_ERROR_CLEANUP(
+        sensor_hw_init(), 
+        do {
+                ESP_LOGE(TAG, "sensor init failed (%s)", esp_err_to_name(err_rc_));
+                status_set(SUB_SENSOR, SS_FATAL);
+            } while (0)
+    );
     // Reader above the processor so a busy processor can't delay sampling.
     // Stack depth is in BYTES on ESP-IDF.
     ESP_RETURN_ON_FALSE(xTaskCreate(sensor_read_task, "SENSOR_READ", 4096, NULL, 6, NULL) == pdPASS,
@@ -315,5 +323,9 @@ esp_err_t sensor_start(void) {
                         ESP_ERR_NO_MEM, TAG, "process task");
     ESP_RETURN_ON_FALSE(xTaskCreate(sensor_log_task, "SENSOR_LOG", 4096, NULL, 1, NULL) == pdPASS,
                     ESP_ERR_NO_MEM, TAG, "log task");
+    
+    
+    status_set(SUB_SENSOR, SS_OK);
+
     return ESP_OK;
 }

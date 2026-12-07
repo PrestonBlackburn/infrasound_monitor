@@ -142,8 +142,13 @@ esp_err_t display_start(void)
         .quadhd_io_num = -1,
         .max_transfer_sz = DISPLAY_H_RES * 80 * sizeof(uint16_t),
     };
-    ESP_RETURN_ON_ERROR(spi_bus_initialize(LCD_HOST, &buscfg, SPI_DMA_CH_AUTO), TAG, "SPI bus init");
 
+    // spi could already be initialized for the LORA radio
+    esp_err_t err = spi_bus_initialize(LCD_HOST, &buscfg, SPI_DMA_CH_AUTO);
+    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
+        ESP_LOGE(TAG, "SPI bus init: %s", esp_err_to_name(err));
+        return err;
+    }
     esp_lcd_panel_io_handle_t io = NULL;
     esp_lcd_panel_io_spi_config_t io_cfg = {
         .dc_gpio_num = DISPLAY_PIN_DC,

@@ -30,13 +30,14 @@
 
 #include "i2s_mic.h"
 #include "mic_state.h"
+#include "status.h"
 
 static const char *TAG = "i2s_mic";
 
 // i2s gpio //
-#define GPIO_BCLK   13
-#define GPIO_DIN    12   /* DOUT on the breakout → DIN on the S3 */
-#define GPIO_WS     11   /* LRCL on the breakout */
+#define GPIO_BCLK   13   // D17
+#define GPIO_DIN    12   /* DOUT on the breakout → DIN on the S3 (D18) */
+#define GPIO_WS     11   /* LRCL on the breakout (D19) */
 
 
 // Config //
@@ -408,9 +409,28 @@ esp_err_t i2s_start(void) {
     s_raw = xStreamBufferCreate(RAW_STREAM_BYTES, I2S_READ_FRAMES * sizeof(float));
     ESP_RETURN_ON_FALSE(s_raw, ESP_ERR_NO_MEM, TAG, "raw stream buffer");
  
-    ESP_RETURN_ON_ERROR(dsp_tables_init(), TAG, "dsp tables");
-    ESP_RETURN_ON_ERROR(mel_filterbank_init(), TAG, "mel filterbank");
-    ESP_RETURN_ON_ERROR(i2s_init(), TAG, "i2s init");
+    ESP_RETURN_ON_ERROR_CLEANUP(
+        dsp_tables_init(), 
+        do {
+                ESP_LOGE(TAG, "dsp tables");
+                status_set(SUB_MIC, SS_FATAL);
+            } while (0)
+    );
+    ESP_RETURN_ON_ERROR_CLEANUP(
+        mel_filterbank_init(), 
+        do {
+                ESP_LOGE(TAG,  "mel filterbank");
+                status_set(SUB_MIC, SS_FATAL);
+            } while (0)
+    );
+    ESP_RETURN_ON_ERROR_CLEANUP(
+        i2s_init(), 
+        do {
+                ESP_LOGE(TAG, "i2s init");
+                status_set(SUB_MIC, SS_FATAL);
+            } while (0)
+    );
+
  
     ESP_RETURN_ON_FALSE(xTaskCreatePinnedToCore(i2s_process_task, "I2S_PROC", 6144, NULL,
                                                 PROC_TASK_PRIO, NULL, MIC_CORE) == pdPASS,
@@ -421,5 +441,7 @@ esp_err_t i2s_start(void) {
     ESP_RETURN_ON_FALSE(xTaskCreatePinnedToCore(i2s_log_task, "I2S_LOG", 3072, NULL,
                                                 LOG_TASK_PRIO, NULL, MIC_CORE) == pdPASS,
                         ESP_ERR_NO_MEM, TAG, "log task");
+
+    status_set(SUB_MIC, SS_OK);
     return ESP_OK;
 }

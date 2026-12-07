@@ -15,6 +15,7 @@
 #include "lorawan.h"
 #include <RadioLib.h>
 #include "hal/ESP32S3Hal/Esp32S3Hal.hpp"
+#include "status.h"
 
 #include "config_infrasound_a.h"
 // #include "config_b.h"
@@ -23,7 +24,11 @@
 // #include "example_config.h"
 
 
-#define USE_LORAWAN 1 // 0=plain lora (for testing); 1=LoraWAN, expects gateway to be up
+// CMakeLists sets USE_LORAWAN
+// 0=plain lora (for testing); 1=LoraWAN, expects gateway to be up
+#ifndef USE_LORAWAN
+#define USE_LORAWAN 1
+#endif
 
 // for persisting nonces per device when in production
 #define LORAWAN_PERSIST_NVS  0 //persist nonces to nvs 
@@ -196,6 +201,24 @@ static void probe_radio(void) {
     hal.spiTransfer(tx, 2, rx);
     hal.digitalWrite(RADIO_NSS, 1);
     ESP_LOGI(TAG, "GetStatus -> %02x %02x", rx[0], rx[1]);
+
+    // Test 1: does BUSY respond to reset?
+    hal.digitalWrite(RADIO_RST, 0);
+    hal.delayMicroseconds(1000);
+    int during = hal.digitalRead(RADIO_GPIO);
+    hal.digitalWrite(RADIO_RST, 1);
+    hal.delayMicroseconds(20000);
+    int after = hal.digitalRead(RADIO_GPIO);
+    ESP_LOGI(TAG, "BUSY during reset=%d, after=%d", during, after);
+
+    // Test 2: is anything driving MISO?
+    gpio_set_pull_mode((gpio_num_t)RADIO_MISO, GPIO_PULLDOWN_ONLY);
+    uint8_t cmd[2] = { 0xC0, 0x00 };
+    uint8_t resp[2] = { 0, 0 };
+    hal.digitalWrite(RADIO_NSS, 0);
+    hal.spiTransfer(cmd, 2, resp);
+    hal.digitalWrite(RADIO_NSS, 1);
+    ESP_LOGI(TAG, "GetStatus with pulldown -> %02x %02x", resp[0], resp[1]);
 }
 
 static void lorawan_send_task(void *arg)
@@ -237,6 +260,7 @@ static void lorawan_send_task(void *arg)
         int16_t state = node.beginOTAA(joinEUI, devEUI, nwkKey, appKey);
         if (state != RADIOLIB_ERR_NONE) {
             ESP_LOGE(TAG, "beginOTAA failed: %d", state);
+            status_set(SUB_LORA, SS_FATAL);
             vTaskDelete(NULL);
         }
 
@@ -247,6 +271,7 @@ static void lorawan_send_task(void *arg)
 
         if (!sessionRestored) {
             ESP_LOGI(TAG, "Joining LoRaWAN network...");
+            status_set(SUB_LORA, SS_WAITING);
             int joinAttempts = 0;
 
             do {
@@ -268,6 +293,7 @@ static void lorawan_send_task(void *arg)
 
         // fixed data uplink rate
         node.setDatarate(LORAWAN_UPLINK_DATA_RATE);
+        status_set(SUB_LORA, SS_OK);
 
         #if LORAWAN_PERSIST_NVS
             uint32_t uplinksSinceSave = 0;
@@ -314,6 +340,21 @@ static void lorawan_send_task(void *arg)
 }
 
 esp_err_t lorawan_radio_init(void) {
+
+    // // temp testing -- start
+    // hal.pinMode(RADIO_RST, hal.GpioModeOutput);
+    // hal.pinMode(RADIO_GPIO, hal.GpioModeInput);
+    // while (true) {
+    //     hal.digitalWrite(RADIO_RST, 0);
+    //     ESP_LOGI(TAG, "RST low, BUSY=%d", (int)hal.digitalRead(RADIO_GPIO));
+    //     vTaskDelay(pdMS_TO_TICKS(5000));
+    //     hal.digitalWrite(RADIO_RST, 1);
+    //     vTaskDelay(pdMS_TO_TICKS(100));
+    //     ESP_LOGI(TAG, "RST high, BUSY=%d", (int)hal.digitalRead(RADIO_GPIO));
+    //     vTaskDelay(pdMS_TO_TICKS(5000));
+    // }
+    // // temp testing -- end 
+
     hal.setCsPin(RADIO_NSS);
 
     if (s_radio_ready) return ESP_OK;
@@ -325,6 +366,7 @@ esp_err_t lorawan_radio_init(void) {
     if (state != RADIOLIB_ERR_NONE) {
         ESP_LOGE(TAG, "Radio init failed: %d", state);
         probe_radio();
+        status_set(SUB_LORA, SS_FATAL);
         return ESP_FAIL;
     }
     ESP_LOGI(TAG, "Radio initialized OK");
@@ -342,13 +384,26 @@ esp_err_t lorawan_radio_init(void) {
 
 // public entry point
 esp_err_t start_lorawan_task(void) {
+    #if USE_LORAWAN
+        status_set(SUB_LORA, SS_WAITING);
+    #else
+        status_set(SUB_LORA, SS_OK);
+    #endif
+
     if (!s_radio_ready) {
         ESP_LOGE(TAG, "start_lorawan_task called before lorawan_radio_init!");
+        status_set(SUB_LORA, SS_FATAL);
         return ESP_ERR_INVALID_STATE;
     }
 
     BaseType_t ok = xTaskCreatePinnedToCore(lorawan_send_task, "lorawan", 
                             8192, NULL, 6, NULL, 0);
 
-    return (ok == pdPASS) ? ESP_OK : ESP_ERR_NO_MEM;
+    if (ok != pdPASS) {
+        ESP_LOGE(TAG, "Failed to create lorawan task");
+        status_set(SUB_LORA, SS_FATAL);
+        return ESP_ERR_NO_MEM;
+    }
+
+    return ESP_OK;
 }

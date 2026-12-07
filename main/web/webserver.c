@@ -17,6 +17,7 @@
 #include "web_assets.h"
 #include "web_frame.h"
 #include "webserver.h"
+#include "status.h"
 
 static const char *TAG = "webserver";
 
@@ -197,6 +198,7 @@ static const httpd_uri_t static_uri = {
 static esp_err_t server_start(void)
 {
     if (s_server) {
+        status_set(SUB_WEBSERVER, SS_OK);
         return ESP_OK;
     }
     atomic_store(&s_stopping, false);
@@ -209,7 +211,14 @@ static esp_err_t server_start(void)
     config.uri_match_fn = httpd_uri_match_wildcard;
 
     httpd_handle_t h = NULL;
-    ESP_RETURN_ON_ERROR(httpd_start(&h, &config), TAG, "httpd_start");
+    // ESP_RETURN_ON_ERROR(httpd_start(&h, &config), TAG, "httpd_start");
+    ESP_RETURN_ON_ERROR_CLEANUP(
+        httpd_start(&h, &config), 
+        do {
+            ESP_LOGE(TAG, "httpd_start error");
+            status_set(SUB_WEBSERVER, SS_FATAL);
+        } while (0)
+    );
 
     // Order matters: the wildcard goes last
     httpd_register_uri_handler(h, &events_uri);
@@ -217,12 +226,14 @@ static esp_err_t server_start(void)
     httpd_register_uri_handler(h, &static_uri);
     s_server = h;
     ESP_LOGI(TAG, "listening on port %d", config.server_port);
+    status_set(SUB_WEBSERVER, SS_OK);
     return ESP_OK;
 }
 
 
 static void server_stop(void)
 {
+    status_set(SUB_WEBSERVER, SS_WAITING);
     if (!s_server) {
         return;
     }

@@ -113,6 +113,7 @@ esp_err_t battery_start(void) {
 }
 
 int battery_get_percent(void) {
+    if (s_lock == NULL) return -1;      // battery not started
     xSemaphoreTake(s_lock, portMAX_DELAY);
     int p = s_pct;
     xSemaphoreGive(s_lock);
@@ -120,6 +121,7 @@ int battery_get_percent(void) {
 }
 
 int battery_get_mv(void) {
+    if (s_lock == NULL) return -1;
     xSemaphoreTake(s_lock, portMAX_DELAY);
     int v = s_mv;
     xSemaphoreGive(s_lock);

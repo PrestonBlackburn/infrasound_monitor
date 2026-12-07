@@ -11,6 +11,7 @@
 #include "state.h"
 #include "nvs.h"
 #include "mdns.h"
+#include "status.h"
 
 #define MDNS_HOSTNAME "infrasound"
 #define NVS_NS "net"
@@ -117,6 +118,7 @@ static void start_ap(const char *why) {
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_AP));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &ap));
     atomic_store(&s_ap_active, true);
+    status_set(SUB_WEBSERVER, SS_OK);
 }
 
 

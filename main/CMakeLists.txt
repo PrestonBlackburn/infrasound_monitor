@@ -45,6 +45,7 @@ idf_component_register(
         "state/state.c" 
         "state/generic_ring_buffer.c"
         "state/mic_state.c"
+        "state/status.c"
         "local_display/display.c"
         "local_display/ui_chart.c"
         "local_display/ui_metrics.c"
@@ -89,3 +90,6 @@ idf_component_register(
         "lora"
         "expander"
 )
+
+# when set to 0 still tries to confirm transmit, but not join
+target_compile_definitions(${COMPONENT_LIB} PRIVATE USE_LORAWAN=0)

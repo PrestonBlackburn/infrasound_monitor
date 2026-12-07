@@ -82,7 +82,8 @@ void Esp32S3Hal::detachInterrupt(uint32_t pin) {
 
 // Timing
 void Esp32S3Hal::delay(RadioLibTime_t ms) {
-    vTaskDelay(ms / portTICK_PERIOD_MS);
+    if (ms == 0) return;
+    vTaskDelay(pdMS_TO_TICKS(ms) + 1);  // at least ms
 }
 
 void Esp32S3Hal::delayMicroseconds(RadioLibTime_t us) {
@@ -116,45 +117,51 @@ long Esp32S3Hal::pulseIn(uint32_t pin, uint32_t state, RadioLibTime_t timeout) {
 }
 
 // SPI
+void Esp32S3Hal::spiBegin() {
+    // it might already be setup in the display, so check first
+    if (spi_) return;   // already added (probe_radio calls init() again)
+
+    spi_bus_config_t bus = {};
+    bus.mosi_io_num = spiMOSI_;
+    bus.miso_io_num = spiMISO_;
+    bus.sclk_io_num = spiSCK_;
+    bus.quadwp_io_num = -1;
+    bus.quadhd_io_num = -1;
+    bus.max_transfer_sz = 128 * 80 * sizeof(uint16_t);   // must cover the display
+
+    esp_err_t err = spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_CH_AUTO);
+    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {  // INVALID_STATE = display did it
+        ESP_LOGE(TAG, "spi_bus_initialize: %s", esp_err_to_name(err));
+        return;
+    }
+
+    spi_device_interface_config_t dev = {};
+    dev.mode = 0;
+    dev.clock_speed_hz = 4 * 1000 * 1000;
+    dev.spics_io_num = -1;     // NSS is driven manually
+    dev.queue_size = 1;
+
+    err = spi_bus_add_device(SPI2_HOST, &dev, &spi_);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "spi_bus_add_device: %s", esp_err_to_name(err));
+        spi_ = nullptr;
+    }
+}
+
 // void Esp32S3Hal::spiBegin() {
-//     spi_bus_config_t bus = {};
-//     bus.mosi_io_num = spiMOSI_;
-//     bus.miso_io_num = spiMISO_;
-//     bus.sclk_io_num = spiSCK_;
-//     bus.quadwp_io_num = -1;
-//     bus.quadhd_io_num = -1;
-
-//     esp_err_t err = spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_CH_AUTO);
-//     if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
-//         ESP_LOGE(TAG, "spi_bus_initialize: %s", esp_err_to_name(err));
-//     }
-
+//     // Bus is already initialized globally by display_start() on SPI2_HOST.
+//     // We only need to add the radio device handle to the bus.
 //     spi_device_interface_config_t dev = {};
 //     dev.mode = 0;
 //     dev.clock_speed_hz = 4 * 1000 * 1000;
-//     dev.spics_io_num = -1;
+//     dev.spics_io_num = -1;             // Managed manually via digitalWrite for bus locking
 //     dev.queue_size = 1;
 
-//     err = spi_bus_add_device(SPI2_HOST, &dev, &spi_);
+//     esp_err_t err = spi_bus_add_device(SPI2_HOST, &dev, &spi_);
 //     if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
 //         ESP_LOGE(TAG, "spi_bus_add_device: %s", esp_err_to_name(err));
 //     }
 // }
-
-void Esp32S3Hal::spiBegin() {
-    // Bus is already initialized globally by display_start() on SPI2_HOST.
-    // We only need to add the radio device handle to the bus.
-    spi_device_interface_config_t dev = {};
-    dev.mode = 0;
-    dev.clock_speed_hz = 4 * 1000 * 1000;
-    dev.spics_io_num = -1;             // Managed manually via digitalWrite for bus locking
-    dev.queue_size = 1;
-
-    esp_err_t err = spi_bus_add_device(SPI2_HOST, &dev, &spi_);
-    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
-        ESP_LOGE(TAG, "spi_bus_add_device: %s", esp_err_to_name(err));
-    }
-}
 
 void Esp32S3Hal::spiBeginTransaction() {
     // No-op
